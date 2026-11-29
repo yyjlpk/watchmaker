@@ -191,6 +191,9 @@ for (const models of Object.values(ADDITIONAL_MODELS)) {
   }
 }
 
+const compassTargets = new Set(['t-rex-3', 't-rex-3-pro-44mm', 't-rex-3-pro-48mm']);
+const supportsLiveCompass = device => compassTargets.has(device.targetKey);
+
 function getExportMetrics(state, targetSize = 480) {
   const S = targetSize / 480;
   const getScale = (id) => {
@@ -198,6 +201,7 @@ function getExportMetrics(state, targetSize = 480) {
     return w && w.scale ? w.scale : 1;
   };
   const digS = getScale('digital') * S;
+  const legacyLayout = state.legacyLayout === true;
   const wkS = getScale('weekWeather');
   const curS = getScale('weather');
   const weatherIconBase = (state.widgets.find(w => w.id === 'weekWeather')?.visible ? wkS : curS) * S;
@@ -205,14 +209,14 @@ function getExportMetrics(state, targetSize = 480) {
   return {
     S,
     digS,
-    mainW: Math.max(18, Math.round(36 * digS)),
-    mainH: Math.max(32, Math.round(66 * digS)),
-    mainFs: Math.max(24, Math.round(56 * digS)),
+    mainW: Math.max(18, Math.round((legacyLayout ? 36 : 39) * digS)),
+    mainH: Math.max(32, Math.round((legacyLayout ? 66 : 72) * digS)),
+    mainFs: Math.max(24, Math.round((legacyLayout ? 56 : 62) * digS)),
     colonW: Math.max(8, Math.round(16 * digS)),
     colonFs: Math.max(22, Math.round(52 * digS)),
     secW: Math.max(10, Math.round(16 * digS)),
     secH: Math.max(16, Math.round(30 * digS)),
-    secFs: Math.max(12, Math.round(24 * digS)),
+    secFs: Math.max(12, Math.round((legacyLayout ? 24 : 27) * digS)),
     wIcon: Math.max(12, Math.round(22 * weatherIconBase)),
     icSteps: Math.max(12, Math.round(20 * getScale('steps') * S)),
     icHeart: Math.max(12, Math.round(20 * getScale('heart') * S)),
@@ -240,11 +244,15 @@ function buildWatchfaceIndexJs(dev, state) {
   const sc = (v) => Math.round(v * S);
   const scY = (v) => Math.round(v * S + verticalOffset);
   const scW = (v, w) => Math.round(v * (w?.scale || 1) * S);
+  const liveCompass = state.ticks === 'compass' && supportsLiveCompass(dev);
+  const elapsedBezel = state.ticks === 'diver';
+  const bezel = liveCompass || elapsedBezel;
+  const initialAngle = Math.round(state.bezelAngle ?? 0);
   const hexToNum = (hex) => '0x' + (hex || '#ffffff').replace('#', '');
 
   return `// Zepp OS 3.0 / 4.0+ 정식 모듈 기반 Watchface (${dev.displayName})
 import { createWidget, widget, align, prop, show_level } from '@zos/ui';
-import { Time, Step, HeartRate, Battery, Weather } from '@zos/sensor';
+import { Time, Step, HeartRate, Battery, Weather${liveCompass ? ', Compass' : ''} } from '@zos/sensor';
 
 const DIGIT_ARR = [${Array.from({ length: 10 }, (_, i) => `'main-${i}.png'`).join(', ')}];
 const SEC_ARR   = [${Array.from({ length: 10 }, (_, i) => `'sec-${i}.png'`).join(', ')}];
@@ -275,6 +283,49 @@ try {
     show_level: AOD
   });
 } catch (e) {}
+
+${bezel ? `try {
+  const ringLayout = {
+    x: 0, y: ${Math.round(verticalOffset)}, w: ${dev.designWidth}, h: ${dev.designWidth},
+    src: 'bezel-ring.png', pos_x: 0, pos_y: 0, center_x: ${sc(240)}, center_y: ${sc(240)},
+    angle: ${liveCompass ? (360 - initialAngle) % 360 : initialAngle},
+    show_level: NORMAL
+  };
+  const ring = createWidget(widget.IMG, ringLayout);
+  const turnRing = angle => ring.setProperty(prop.MORE, {
+    ...ringLayout, angle: ((angle % 360) + 360) % 360
+  });
+  ${liveCompass ? `
+  this.compass = new Compass();
+  this.onHeadingChange = () => {
+    const angle = this.compass.getDirectionAngle();
+    if (Number.isFinite(angle)) turnRing(-Math.round(angle));
+  };
+  this.compass.onChange(this.onHeadingChange);
+  this.compass.start();
+  this.onHeadingChange();
+  ` : `
+  this.bezelClock = new Time();
+  let startedAt = null;
+  const markerLayout = {
+    x: ${sc(208)}, y: ${scY(21)}, w: ${sc(64)}, h: ${sc(29)},
+    text_size: ${sc(15)}, color: 0xffae61, normal_color: 0x151a20,
+    press_color: 0x3b2c1f, radius: ${sc(10)}, show_level: NORMAL,
+    click_func: () => {
+      startedAt = this.bezelClock.getTime();
+      turnRing(this.bezelClock.getMinutes() * 6 + this.bezelClock.getSeconds() / 10);
+      this.onBezelMinute();
+    }
+  };
+  const marker = createWidget(widget.BUTTON, { ...markerLayout, text: 'SET' });
+  this.onBezelMinute = () => {
+    if (startedAt === null) return;
+    const minutes = Math.max(0, Math.floor((this.bezelClock.getTime() - startedAt) / 60000));
+    marker.setProperty(prop.MORE, { ...markerLayout, text: String(minutes).padStart(2, '0') + 'm' });
+  };
+  this.bezelClock.onPerMinute(this.onBezelMinute);
+  `}
+} catch (e) {}` : ''}
 
 // 2. 큰 디지털 시계 (사용자가 조절한 크기 scale + 콜론 + 하늘색 초 표시)
 ${dig && dig.visible ? `try {
@@ -406,7 +457,7 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
   const baseDow = tNow.getDay() % 7;
   const dNames = ['일', '월', '화', '수', '목', '금', '토'];
   const fList = (forecast && forecast.forecastData && forecast.forecastData.data) || [];
-  const cardW = ${Math.max(26, scW(44, wkW))};
+  const cardW = ${Math.max(26, scW(state.legacyLayout ? 44 : 42, wkW))};
   const gap = ${Math.max(2, scW(4, wkW))};
   const totalW = cardW * 7 + gap * 6;
   const startX = ${sc(wkW.x)} - Math.round(totalW / 2);
@@ -554,6 +605,15 @@ ${bat && bat.visible ? `try {
   },
 
   onDestroy() {
+${liveCompass ? `try {
+  if (this.compass && this.onHeadingChange) {
+    this.compass.offChange(this.onHeadingChange);
+    this.compass.stop();
+  }
+} catch (e) {}` : ''}
+${elapsedBezel ? `try {
+  if (this.bezelClock && this.onBezelMinute) this.bezelClock.offPerMinute(this.onBezelMinute);
+} catch (e) {}` : ''}
 try {
   if (this.timeSensor && this.updateDate) this.timeSensor.offPerMinute(this.updateDate);
   if (this.stepSensor && this.onStepChange) this.stepSensor.offChange(this.onStepChange);
@@ -570,5 +630,6 @@ globalThis.WatchmakerProject = {
   additionalModels: ADDITIONAL_MODELS,
   getExportMetrics,
   buildWatchfaceIndexJs,
+  supportsLiveCompass,
 };
 })();

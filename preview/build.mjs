@@ -16,7 +16,7 @@ const models = new Map([
   ['t-rex-3-pro-44mm', { size: 466, ids: [10682624, 10682625, 10682627] }],
   ['t-rex-3-pro-48mm', { size: 480, ids: [10551552, 10551553, 10551555] }],
 ]);
-const { profiles, buildWatchfaceIndexJs } = globalThis.WatchmakerProject;
+const { profiles, buildWatchfaceIndexJs, supportsLiveCompass } = globalThis.WatchmakerProject;
 const personalModels = new Map(Object.values(profiles).filter(dev => !dev.photoOnly).map(dev => [dev.targetKey, dev]));
 const assetPath = /^assets\/([a-z0-9-]{1,40})\/[\w-]{1,40}\.png$/;
 const sources = new Set(['app.json', 'watchface/index.js']);
@@ -125,8 +125,13 @@ async function preparePersonalConfig(directory) {
     });
   }
   const date = design.dateOpt || {};
+  // Older Android and web clients send the same design version with smaller digit images.
+  const legacyLayout = typeof design.ticks !== 'string' || !Number.isFinite(design.bezelAngle);
   const state = {
+    legacyLayout,
     widgets: [...widgets.values()], showSeconds: design.showSeconds === true,
+    ticks: !legacyLayout && ['compass', 'diver'].includes(design.ticks) ? design.ticks : 'none',
+    bezelAngle: qualifiedNumber(design.bezelAngle, 0, 359, 0),
     dateOpt: {
       style: ['dot_kr', 'full_kr', 'en_iso', 'two_line'].includes(date.style) ? date.style : 'dot_kr',
       boxStyle: date.boxStyle === 'pill' ? 'pill' : 'plain',
@@ -135,7 +140,9 @@ async function preparePersonalConfig(directory) {
     },
   };
   const assets = join(directory, 'assets', model.targetKey);
+  const liveCompass = state.ticks === 'compass' && supportsLiveCompass(model);
   const required = new Set(['preview.png', 'background.png', 'aod-background.png']);
+  if (liveCompass || state.ticks === 'diver') required.add('bezel-ring.png');
   for (const name of await readdir(assets)) {
     const image = await readFile(join(assets, name));
     if (image.length < 33 || !image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
@@ -143,7 +150,8 @@ async function preparePersonalConfig(directory) {
     const width = image.readUInt32BE(16);
     const height = image.readUInt32BE(20);
     if (!width || !height || width > 720 || height > 720
-      || (required.has(name) && (width !== model.designWidth || height !== (model.designHeight ?? model.designWidth)))) {
+      || (required.has(name) && (width !== model.designWidth
+        || height !== (name === 'bezel-ring.png' ? model.designWidth : (model.designHeight ?? model.designWidth))))) {
       throw new Error('Invalid image size');
     }
     required.delete(name);
@@ -158,8 +166,11 @@ async function preparePersonalConfig(directory) {
       version: { code: 1, name: '1.0.0' },
       icon: 'preview.png', vender: 'Watchmaker', description: appName,
     },
-    permissions: ['data:user.hd.heart_rate', 'data:user.hd.step', 'data:user.hd.calorie'],
-    runtime: { apiVersion: { compatible: '2.0.0', target: '2.0.0', minVersion: '2.0.0' } },
+    permissions: ['data:user.hd.heart_rate', 'data:user.hd.step', 'data:user.hd.calorie',
+      ...(liveCompass ? ['device:os.compass'] : [])],
+    runtime: { apiVersion: liveCompass
+      ? { compatible: '3.0.0', target: '3.0.0', minVersion: '3.0.0' }
+      : { compatible: '2.0.0', target: '2.0.0', minVersion: '2.0.0' } },
     targets: {
       [model.targetKey]: {
         module: { watchface: { path: 'watchface/index', main: 1, editable: 0, lockscreen: 1 } },
