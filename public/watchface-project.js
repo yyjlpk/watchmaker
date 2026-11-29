@@ -201,7 +201,7 @@ function getExportMetrics(state, targetSize = 480) {
     return w && w.scale ? w.scale : 1;
   };
   const digS = getScale('digital') * S;
-  const legacyLayout = state.legacyLayout === true;
+  const legacyLayout = state.legacyLayout !== false;
   const wkS = getScale('weekWeather');
   const curS = getScale('weather');
   const weatherIconBase = (state.widgets.find(w => w.id === 'weekWeather')?.visible ? wkS : curS) * S;
@@ -244,8 +244,9 @@ function buildWatchfaceIndexJs(dev, state) {
   const sc = (v) => Math.round(v * S);
   const scY = (v) => Math.round(v * S + verticalOffset);
   const scW = (v, w) => Math.round(v * (w?.scale || 1) * S);
-  const liveCompass = state.ticks === 'compass' && supportsLiveCompass(dev);
-  const elapsedBezel = state.ticks === 'diver';
+  const modernLayout = state.legacyLayout === false;
+  const liveCompass = modernLayout && state.ticks === 'compass' && supportsLiveCompass(dev);
+  const elapsedBezel = modernLayout && state.ticks === 'diver';
   const bezel = liveCompass || elapsedBezel;
   const initialAngle = Math.round(state.bezelAngle ?? 0);
   const hexToNum = (hex) => '0x' + (hex || '#ffffff').replace('#', '');
@@ -457,7 +458,7 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
   const baseDow = tNow.getDay() % 7;
   const dNames = ['일', '월', '화', '수', '목', '금', '토'];
   const fList = (forecast && forecast.forecastData && forecast.forecastData.data) || [];
-  const cardW = ${Math.max(26, scW(state.legacyLayout ? 44 : 42, wkW))};
+  const cardW = ${Math.max(26, scW(modernLayout ? 42 : 44, wkW))};
   const gap = ${Math.max(2, scW(4, wkW))};
   const totalW = cardW * 7 + gap * 6;
   const startX = ${sc(wkW.x)} - Math.round(totalW / 2);
