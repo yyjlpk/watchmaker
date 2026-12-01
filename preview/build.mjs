@@ -16,7 +16,7 @@ const models = new Map([
   ['t-rex-3-pro-44mm', { size: 466, ids: [10682624, 10682625, 10682627] }],
   ['t-rex-3-pro-48mm', { size: 480, ids: [10551552, 10551553, 10551555] }],
 ]);
-const { profiles, buildWatchfaceIndexJs, supportsLiveCompass } = globalThis.WatchmakerProject;
+const { profiles, buildWatchfaceIndexJs, supportsLiveCompass, hasWidgetShortcuts } = globalThis.WatchmakerProject;
 const personalModels = new Map(Object.values(profiles).filter(dev => !dev.photoOnly).map(dev => [dev.targetKey, dev]));
 const assetPath = /^assets\/([a-z0-9-]{1,40})\/[\w-]{1,40}\.png$/;
 const sources = new Set(['app.json', 'watchface/index.js']);
@@ -157,6 +157,11 @@ async function preparePersonalConfig(directory) {
     required.delete(name);
   }
   if (required.size) throw new Error('Missing screen images');
+  const widgetShortcuts = hasWidgetShortcuts(model, state);
+  if (widgetShortcuts) {
+    // A transparent 1×1 RGBA image keeps the native buttons from drawing over the face.
+    await writeFile(join(assets, 'shortcut-touch.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64'));
+  }
   const appId = 1090000 + Math.floor(Math.random() * 90000);
   const appName = String(design.name || '').replace(/[^\p{L}\p{N} _.()-]/gu, '').trim().slice(0, 48) || 'MyWatchface';
   const config = {
@@ -170,7 +175,7 @@ async function preparePersonalConfig(directory) {
       ...(liveCompass ? ['device:os.compass'] : [])],
     runtime: { apiVersion: liveCompass
       ? { compatible: '3.0.0', target: '3.0.0', minVersion: '3.0.0' }
-      : { compatible: '2.0.0', target: '2.0.0', minVersion: '2.0.0' } },
+      : { compatible: '2.0.0', target: widgetShortcuts ? '3.0.0' : '2.0.0', minVersion: '2.0.0' } },
     targets: {
       [model.targetKey]: {
         module: { watchface: { path: 'watchface/index', main: 1, editable: 0, lockscreen: 1 } },

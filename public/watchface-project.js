@@ -194,6 +194,20 @@ for (const models of Object.values(ADDITIONAL_MODELS)) {
 const compassTargets = new Set(['t-rex-3', 't-rex-3-pro-44mm', 't-rex-3-pro-48mm']);
 const supportsLiveCompass = device => compassTargets.has(device.targetKey);
 
+// Device targets whose current firmware supports the system-app router (API level 3.0+).
+const shortcutTargets = new Set([
+  ...compassTargets, 't-rex-ultra', 't-rex-ultra-2', 'balance', 'balance-2', 'balance-3',
+  'balance-ultra', 'active', 'active-edge', 'active-2-round', 'active-2-square',
+  'active-3-premium', 'active-max', 'gtr-4', 'gts-4', 'falcon', 'cheetah-pro',
+  'cheetah-round', 'cheetah-square', 'cheetah-2-pro', 'bip-5-unity', 'bip-6', 'bip-max'
+]);
+const shortcutWidgetIds = new Set(['digital', 'analog', 'date', 'weekWeather', 'weather', 'steps', 'heart']);
+
+function hasWidgetShortcuts(device, state) {
+  return state.legacyLayout === false && shortcutTargets.has(device.targetKey)
+    && state.widgets.some(item => item.visible && shortcutWidgetIds.has(item.id));
+}
+
 function getExportMetrics(state, targetSize = 480) {
   const S = targetSize / 480;
   const getScale = (id) => {
@@ -245,6 +259,7 @@ function buildWatchfaceIndexJs(dev, state) {
   const scY = (v) => Math.round(v * S + verticalOffset);
   const scW = (v, w) => Math.round(v * (w?.scale || 1) * S);
   const modernLayout = state.legacyLayout === false;
+  const widgetShortcuts = hasWidgetShortcuts(dev, state);
   const liveCompass = modernLayout && state.ticks === 'compass' && supportsLiveCompass(dev);
   const elapsedBezel = modernLayout && state.ticks === 'diver';
   const bezel = liveCompass || elapsedBezel;
@@ -254,12 +269,30 @@ function buildWatchfaceIndexJs(dev, state) {
   return `// Zepp OS 3.0 / 4.0+ 정식 모듈 기반 Watchface (${dev.displayName})
 import { createWidget, widget, align, prop, show_level } from '@zos/ui';
 import { Time, Step, HeartRate, Battery, Weather${liveCompass ? ', Compass' : ''} } from '@zos/sensor';
+${widgetShortcuts ? "import * as router from '@zos/router';" : ''}
 
 const DIGIT_ARR = [${Array.from({ length: 10 }, (_, i) => `'main-${i}.png'`).join(', ')}];
 const SEC_ARR   = [${Array.from({ length: 10 }, (_, i) => `'sec-${i}.png'`).join(', ')}];
 const NORMAL = show_level.ONLY_NORMAL;
 const AOD = show_level.ONAL_AOD || show_level.ONLY_AOD || 2;
 const BOTH = NORMAL | AOD;
+
+${widgetShortcuts ? `function addShortcut(appId, x, y, width, height) {
+  if (!Number.isInteger(appId) || typeof router.launchApp !== 'function') return;
+  const left = Math.max(0, x);
+  const top = Math.max(0, y);
+  const w = Math.min(${dev.designWidth}, x + width) - left;
+  const h = Math.min(${height}, y + height) - top;
+  if (w < 1 || h < 1) return;
+  createWidget(widget.BUTTON, {
+    x: left, y: top, w, h, text: '',
+    normal_src: 'shortcut-touch.png', press_src: 'shortcut-touch.png',
+    show_level: NORMAL,
+    click_func: () => {
+      try { router.launchApp({ appId, native: true }); } catch (e) {}
+    }
+  });
+}` : ''}
 
 // Zepp OS 날씨 코드 -> 아이콘 파일명 매핑
 function getWeatherIcon(idx) {
@@ -353,13 +386,16 @@ ${dig && dig.visible ? `try {
     show_level: BOTH
   });
   ${state.showSeconds ? `
+  const secondX = minX + ${M.mainW * 2} + ${Math.max(4, Math.round(8 * M.digS))};
   createWidget(widget.IMG_TIME, {
-    second_startX: minX + ${M.mainW * 2} + ${Math.max(4, Math.round(8 * M.digS))},
+    second_startX: secondX,
     second_startY: baseY + ${Math.max(0, M.mainH - M.secH - Math.round(4 * M.digS))},
     second_array: SEC_ARR,
     second_zero: 1,
     show_level: NORMAL
   });` : ''}
+  ${widgetShortcuts ? `const timeRight = ${state.showSeconds ? `secondX + ${M.secW * 2}` : `minX + ${M.mainW * 2}`};
+  addShortcut(router.SYSTEM_APP_ALARM, hourX, baseY, timeRight - hourX, ${M.mainH});` : ''}
 } catch (e) {}` : ''}
 
 // 3. 아날로그 바늘
@@ -370,6 +406,8 @@ ${ana && ana.visible ? `try {
     second_centerX: ${sc(ana.x)}, second_centerY: ${scY(ana.y)}, second_posX: 40, second_posY: ${Math.round(dev.designWidth / 2)}, second_path: 's01.png',
     show_level: NORMAL
   });
+  ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_ALARM,
+    ${sc(ana.x) - sc(36)}, ${scY(ana.y) - sc(36)}, ${sc(72)}, ${sc(72)});` : ''}
 } catch (e) {}` : ''}
 
 // 4. 풀 날짜 (둥근 박스 + 크기 scale 반영 + 요일만 주말 색깔 분리)
@@ -446,6 +484,7 @@ ${dw && dw.visible ? `try {
   };
   this.updateDate();
   this.timeSensor.onPerMinute(this.updateDate);
+  ${widgetShortcuts ? 'addShortcut(router.SYSTEM_APP_CALENDAR, boxX, boxY, boxW, boxH);' : ''}
 } catch (e) {}` : ''}
 
 // 5. 날씨 (1주일 요일별 카드 + 오늘 날씨 + 일출·일몰 크기 scale 반영)
@@ -499,7 +538,8 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
       text_size: ${Math.max(10, scW(13, wkW))}, align_h: align.CENTER_H,
       text: tempStr, show_level: NORMAL
     });
-  }` : ''}
+  }
+  ${widgetShortcuts ? 'addShortcut(router.SYSTEM_APP_WEATHER, startX, cardY, totalW, cardH);' : ''}` : ''}
   ${curW && curW.visible ? `
   const f0 = forecast && forecast.forecastData && forecast.forecastData.data && forecast.forecastData.data[0];
   const curStr = f0 ? (f0.high + '° / ' + f0.low + '°') : '--°C';
@@ -512,7 +552,10 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
     w: ${scW(116, curW)}, h: ${scW(28, curW)}, color: ${hexToNum(curW.color)},
     text_size: ${Math.max(12, scW(19, curW))}, align_h: align.LEFT, align_v: align.CENTER_V,
     text: curStr, show_level: NORMAL
-  });` : ''}
+  });
+  ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_WEATHER,
+    ${Math.max(0, sc(curW.x) - scW(62, curW))}, ${Math.max(0, scY(curW.y) - scW(14, curW))},
+    ${scW(152, curW)}, ${Math.max(M.wIcon, scW(28, curW))});` : ''}` : ''}
   ${sun && sun.visible ? `
   const tide = forecast && forecast.tideData && forecast.tideData.data && forecast.tideData.data[0];
   const srTxt = tide?.sunrise ? (pad2(tide.sunrise.hour) + ':' + pad2(tide.sunrise.minute)) : '--:--';
@@ -554,6 +597,9 @@ ${steps && steps.visible ? `try {
   });
   this.onStepChange = () => stepText.setProperty(prop.TEXT, String(this.stepSensor.getCurrent() || 0));
   this.stepSensor.onChange(this.onStepChange);
+  ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_STATUS,
+    ${Math.max(0, sc(steps.x) - scW(44, steps))}, ${Math.max(0, scY(steps.y) - scW(14, steps))},
+    ${scW(86, steps)}, ${Math.max(M.icSteps, scW(28, steps))});` : ''}
 } catch (e) {}` : ''}
 
 // 7. 심박수 (하트 아이콘 + 숫자 크기 scale 반영)
@@ -571,6 +617,9 @@ ${heart && heart.visible ? `try {
   });
   this.onHrChange = () => hrText.setProperty(prop.TEXT, String(this.hrSensor.getCurrent() || this.hrSensor.getLast() || '--'));
   this.hrSensor.onCurrentChange(this.onHrChange);
+  ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_HR,
+    ${Math.max(0, sc(heart.x) - scW(32, heart))}, ${Math.max(0, scY(heart.y) - scW(14, heart))},
+    ${scW(66, heart)}, ${Math.max(M.icHeart, scW(28, heart))});` : ''}
 } catch (e) {}` : ''}
 
 // 8. VO2max (아이콘 + 수치 크기 scale 반영)
@@ -632,5 +681,6 @@ globalThis.WatchmakerProject = {
   getExportMetrics,
   buildWatchfaceIndexJs,
   supportsLiveCompass,
+  hasWidgetShortcuts,
 };
 })();
