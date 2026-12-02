@@ -202,6 +202,11 @@ const shortcutTargets = new Set([
   'cheetah-round', 'cheetah-square', 'cheetah-2-pro', 'bip-5-unity', 'bip-6', 'bip-max'
 ]);
 const shortcutWidgetIds = new Set(['digital', 'analog', 'date', 'weekWeather', 'weather', 'steps', 'heart']);
+// 찰칵 페이스(사진 워치페이스)가 design.json photoZones 로 보내는 터치 영역 → 시스템 앱
+const PHOTO_ZONE_APPS = {
+  weather: 'SYSTEM_APP_WEATHER', calendar: 'SYSTEM_APP_CALENDAR', hr: 'SYSTEM_APP_HR',
+  status: 'SYSTEM_APP_STATUS', alarm: 'SYSTEM_APP_ALARM'
+};
 
 function hasWidgetShortcuts(device, state) {
   return state.legacyLayout === false && shortcutTargets.has(device.targetKey)
@@ -408,6 +413,11 @@ ${ana && ana.visible ? `try {
   });
   ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_ALARM,
     ${sc(ana.x) - sc(36)}, ${scY(ana.y) - sc(36)}, ${sc(72)}, ${sc(72)});` : ''}
+} catch (e) {}` : ''}
+${widgetShortcuts && Array.isArray(state.photoZones) && state.photoZones.length ? `
+// 3-1. 사진 워치페이스(찰칵 페이스) 터치 바로가기 — 그림 위 투명 버튼
+try {
+${state.photoZones.filter(z => PHOTO_ZONE_APPS[z.app]).map(z => `  addShortcut(router.${PHOTO_ZONE_APPS[z.app]}, ${sc(z.x - z.size / 2)}, ${scY(z.y - z.size / 2)}, ${sc(z.size)}, ${sc(z.size)});`).join('\n')}
 } catch (e) {}` : ''}
 
 // 4. 풀 날짜 (둥근 박스 + 크기 scale 반영 + 요일만 주말 색깔 분리)

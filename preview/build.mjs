@@ -138,6 +138,15 @@ async function preparePersonalConfig(directory) {
       fontSize: qualifiedNumber(date.fontSize, 8, 48, 16),
       showWeekday: date.showWeekday === true, showYear: date.showYear === true, weekendColor: date.weekendColor === true,
     },
+    // 찰칵 페이스: 사진 위 터치 영역 (최대 6개, 정해진 앱만)
+    photoZones: (Array.isArray(design.photoZones) ? design.photoZones : [])
+      .filter(zone => ['weather', 'calendar', 'hr', 'status', 'alarm'].includes(zone?.app))
+      .slice(0, 6)
+      .map(zone => ({
+        app: zone.app,
+        x: qualifiedNumber(zone.x, 0, 480, 240), y: qualifiedNumber(zone.y, 0, 480, 240),
+        size: qualifiedNumber(zone.size, 24, 160, 72),
+      })),
   };
   const assets = join(directory, 'assets', model.targetKey);
   const liveCompass = state.ticks === 'compass' && supportsLiveCompass(model);
