@@ -108,6 +108,21 @@ function qualifiedNumber(value, minimum, maximum, fallback) {
   return Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : fallback;
 }
 
+function photoDigitalFields(photoDigital) {
+  const fields = Array.isArray(photoDigital?.fields) ? photoDigital.fields : [];
+  const n = value => qualifiedNumber(value, 0, 480, 0);
+  const out = [];
+  for (const kind of ['time', 'sec', 'date', 'week']) {
+    const f = fields.find(item => item?.kind === kind);
+    if (!f) continue;
+    if (kind === 'time') out.push({ kind, hourX: n(f.hourX), minX: n(f.minX), colonX: n(f.colonX), y: n(f.y), gap: qualifiedNumber(f.gap, 0, 40, 2) });
+    if (kind === 'sec') out.push({ kind, x: n(f.x), y: n(f.y), gap: qualifiedNumber(f.gap, 0, 40, 2) });
+    if (kind === 'date' && Array.isArray(f.xs) && f.xs.length === 4) out.push({ kind, xs: f.xs.map(n), slashX: n(f.slashX), y: n(f.y) });
+    if (kind === 'week') out.push({ kind, x: n(f.x), y: n(f.y) });
+  }
+  return { fields: out };
+}
+
 async function preparePersonalConfig(directory) {
   const design = JSON.parse(await readFile(join(directory, 'design.json'), 'utf8'));
   const model = personalModels.get(design.target);
@@ -147,6 +162,8 @@ async function preparePersonalConfig(directory) {
         x: qualifiedNumber(zone.x, 0, 480, 240), y: qualifiedNumber(zone.y, 0, 480, 240),
         size: qualifiedNumber(zone.size, 24, 160, 72),
       })),
+    // 찰칵 페이스 숫자 시계: 칸 종류별 위치 (480 기준 숫자만 받는다)
+    photoDigital: photoDigitalFields(design.photoDigital),
   };
   const assets = join(directory, 'assets', model.targetKey);
   const liveCompass = state.ticks === 'compass' && supportsLiveCompass(model);

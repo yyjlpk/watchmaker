@@ -208,9 +208,53 @@ const PHOTO_ZONE_APPS = {
   status: 'SYSTEM_APP_STATUS', alarm: 'SYSTEM_APP_ALARM'
 };
 
+// 찰칵 페이스 숫자 시계: 사진 속 시간·초·날짜·요일 자리에 사진과 같은 모양의 숫자 그림을 놓고 실제 시각으로 바꾼다.
+// fields 좌표는 480 기준이며 sc/scY 로 기종 크기에 맞춘다. 그림 이름: pt-0~9·pt-colon(시간), ps-0~9(초),
+// pd-0~9·pd-blank·pd-slash(날짜), pw-0~6(요일, 0=일요일)
+function buildPhotoDigitalJs(photoDigital, sc, scY) {
+  const fields = photoDigital && Array.isArray(photoDigital.fields) ? photoDigital.fields : [];
+  if (!fields.length) return '';
+  const pick = kind => fields.find(f => f.kind === kind);
+  const time = pick('time'), sec = pick('sec'), date = pick('date'), week = pick('week');
+  const arr = prefix => `[${Array.from({ length: 10 }, (_, i) => `'${prefix}-${i}.png'`).join(', ')}]`;
+  return `// 3-2. 사진 숫자 시계 (찰칵 페이스)
+try {
+  ${time ? `createWidget(widget.IMG_TIME, {
+    hour_startX: ${sc(time.hourX)}, hour_startY: ${scY(time.y)}, hour_array: ${arr('pt')}, hour_zero: 1, hour_space: ${sc(time.gap)},
+    minute_startX: ${sc(time.minX)}, minute_startY: ${scY(time.y)}, minute_array: ${arr('pt')}, minute_zero: 1, minute_space: ${sc(time.gap)},
+    show_level: BOTH
+  });
+  createWidget(widget.IMG, { x: ${sc(time.colonX)}, y: ${scY(time.y)}, src: 'pt-colon.png', show_level: BOTH });` : ''}
+  ${sec ? `createWidget(widget.IMG_TIME, {
+    second_startX: ${sc(sec.x)}, second_startY: ${scY(sec.y)}, second_array: ${arr('ps')}, second_zero: 1, second_space: ${sc(sec.gap)},
+    show_level: NORMAL
+  });` : ''}
+  ${date || week ? `this.photoClock = new Time();
+  const setImg = (w, src) => {
+    try { if (prop.SRC !== undefined) w.setProperty(prop.SRC, src); else w.setProperty(prop.MORE, { src }); } catch (e) {}
+  };
+  const dateParts = () => {
+    const m = this.photoClock.getMonth(), d = this.photoClock.getDate();
+    return [m >= 10 ? 'pd-' + Math.floor(m / 10) + '.png' : 'pd-blank.png', 'pd-' + (m % 10) + '.png',
+      d >= 10 ? 'pd-' + Math.floor(d / 10) + '.png' : 'pd-blank.png', 'pd-' + (d % 10) + '.png'];
+  };
+  const weekPart = () => 'pw-' + (this.photoClock.getDay() % 7) + '.png';
+  ${date ? `const dateXs = [${date.xs.map(x => sc(x)).join(', ')}];
+  const dateCells = dateParts().map((src, i) => createWidget(widget.IMG, { x: dateXs[i], y: ${scY(date.y)}, src, show_level: BOTH }));
+  createWidget(widget.IMG, { x: ${sc(date.slashX)}, y: ${scY(date.y)}, src: 'pd-slash.png', show_level: BOTH });` : ''}
+  ${week ? `const weekCell = createWidget(widget.IMG, { x: ${sc(week.x)}, y: ${scY(week.y)}, src: weekPart(), show_level: BOTH });` : ''}
+  this.updatePhotoDate = () => {
+    ${date ? 'dateParts().forEach((src, i) => setImg(dateCells[i], src));' : ''}
+    ${week ? 'setImg(weekCell, weekPart());' : ''}
+  };
+  this.photoClock.onPerMinute(this.updatePhotoDate);` : ''}
+} catch (e) {}`;
+}
+
 function hasWidgetShortcuts(device, state) {
   return state.legacyLayout === false && shortcutTargets.has(device.targetKey)
-    && state.widgets.some(item => item.visible && shortcutWidgetIds.has(item.id));
+    && (state.widgets.some(item => item.visible && shortcutWidgetIds.has(item.id))
+      || (Array.isArray(state.photoZones) && state.photoZones.length > 0));
 }
 
 function getExportMetrics(state, targetSize = 480) {
@@ -414,6 +458,7 @@ ${ana && ana.visible ? `try {
   ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_ALARM,
     ${sc(ana.x) - sc(36)}, ${scY(ana.y) - sc(36)}, ${sc(72)}, ${sc(72)});` : ''}
 } catch (e) {}` : ''}
+${buildPhotoDigitalJs(state.photoDigital, sc, scY)}
 ${widgetShortcuts && Array.isArray(state.photoZones) && state.photoZones.length ? `
 // 3-1. 사진 워치페이스(찰칵 페이스) 터치 바로가기 — 그림 위 투명 버튼
 try {
