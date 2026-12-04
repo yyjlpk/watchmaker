@@ -201,6 +201,28 @@ const shortcutTargets = new Set([
   'active-3-premium', 'active-max', 'gtr-4', 'gts-4', 'falcon', 'cheetah-pro',
   'cheetah-round', 'cheetah-square', 'cheetah-2-pro', 'bip-5-unity', 'bip-6', 'bip-max'
 ]);
+const sportMetrics = {
+  vo2max: { sensor: 'Workout', permission: 'data:user.hd.workout', read: 'getStatus().vo2Max', label: 'VO₂', min: 15, max: 65 },
+  calories: { sensor: 'Calorie', permission: 'data:user.hd.calorie', read: 'getCurrent()', unit: ' kcal', min: 0, max: 9999 },
+  distance: { sensor: 'Distance', permission: 'data:user.hd.distance', read: 'getCurrent()', unit: ' km', divisor: 1000, min: 0, max: 1000000 },
+  altitude: { sensor: 'Barometer', permission: 'device:os.barometer', read: 'getAltitude()', unit: ' m', min: -500, max: 10000 },
+  pai: { sensor: 'Pai', permission: 'data:user.hd.pai', read: 'getTotal()', label: 'PAI', min: 0, max: 525 }
+};
+
+const monthlyRunAssets = [...Array.from({ length: 10 }, (_, i) => `run-${i}.png`), 'run-dot.png', 'run-unit.png'];
+
+function hasMonthlyRun(device, state) {
+  return shortcutTargets.has(device.targetKey)
+    && state.widgets.some(w => w.id === 'monthlyRun' && w.visible);
+}
+
+function getSportPermissions(device, state) {
+  return Object.entries(sportMetrics)
+    .filter(([id]) => state.widgets.some(w => w.id === id && w.visible)
+      && (id !== 'vo2max' || shortcutTargets.has(device.targetKey)))
+    .map(([, metric]) => metric.permission);
+}
+
 const shortcutWidgetIds = new Set(['digital', 'analog', 'date', 'weekWeather', 'weather', 'steps', 'heart']);
 // 찰칵 페이스(사진 워치페이스)가 design.json photoZones 로 보내는 터치 영역 → 시스템 앱
 const PHOTO_ZONE_APPS = {
@@ -298,7 +320,10 @@ function buildWatchfaceIndexJs(dev, state) {
   const sun = state.widgets.find(w => w.id === 'sunTimes');
   const steps = state.widgets.find(w => w.id === 'steps');
   const heart = state.widgets.find(w => w.id === 'heart');
-  const vo2 = state.widgets.find(w => w.id === 'vo2max');
+  const sportWidgets = state.widgets.filter(w => w.visible && Object.hasOwn(sportMetrics, w.id));
+  const monthlyRun = hasMonthlyRun(dev, state) ? state.widgets.find(w => w.id === 'monthlyRun') : null;
+  const fullAod = state.aodMode === 'full';
+  const sweep = ana?.visible && state.secondHand === 'sweep';
   const bat = state.widgets.find(w => w.id === 'battery');
   const M = getExportMetrics(state, dev.designWidth);
   const S = M.S;
@@ -308,7 +333,7 @@ function buildWatchfaceIndexJs(dev, state) {
   const scY = (v) => Math.round(v * S + verticalOffset);
   const scW = (v, w) => Math.round(v * (w?.scale || 1) * S);
   const modernLayout = state.legacyLayout === false;
-  const widgetShortcuts = hasWidgetShortcuts(dev, state);
+  const widgetShortcuts = !state.localExport && hasWidgetShortcuts(dev, state);
   const liveCompass = modernLayout && state.ticks === 'compass' && supportsLiveCompass(dev);
   const elapsedBezel = modernLayout && state.ticks === 'diver';
   const bezel = liveCompass || elapsedBezel;
@@ -317,7 +342,10 @@ function buildWatchfaceIndexJs(dev, state) {
 
   return `// Zepp OS 3.0 / 4.0+ 정식 모듈 기반 Watchface (${dev.displayName})
 import { createWidget, widget, align, prop, show_level } from '@zos/ui';
+${monthlyRun ? "import * as watchfaceUi from '@zos/ui';" : ''}
 import { Time, Step, HeartRate, Battery, Weather${liveCompass ? ', Compass' : ''} } from '@zos/sensor';
+${sportWidgets.length ? "import * as sensors from '@zos/sensor';" : ''}
+${sweep ? "import { getScene, SCENE_WATCHFACE } from '@zos/app';" : ''}
 ${widgetShortcuts ? "import * as router from '@zos/router';" : ''}
 
 const DIGIT_ARR = [${Array.from({ length: 10 }, (_, i) => `'main-${i}.png'`).join(', ')}];
@@ -325,6 +353,7 @@ const SEC_ARR   = [${Array.from({ length: 10 }, (_, i) => `'sec-${i}.png'`).join
 const NORMAL = show_level.ONLY_NORMAL;
 const AOD = show_level.ONAL_AOD || show_level.ONLY_AOD || 2;
 const BOTH = NORMAL | AOD;
+const DETAIL = ${fullAod ? 'BOTH' : 'NORMAL'};
 
 ${widgetShortcuts ? `function addShortcut(appId, x, y, width, height) {
   if (!Number.isInteger(appId) || typeof router.launchApp !== 'function') return;
@@ -449,20 +478,43 @@ ${dig && dig.visible ? `try {
 
 // 3. 아날로그 바늘
 ${ana && ana.visible ? `try {
-  createWidget(widget.TIME_POINTER, {
+  const hands = {
     hour_centerX: ${sc(ana.x)}, hour_centerY: ${scY(ana.y)}, hour_posX: 40, hour_posY: ${Math.round(dev.designWidth / 2)}, hour_path: 'h01.png',
-    minute_centerX: ${sc(ana.x)}, minute_centerY: ${scY(ana.y)}, minute_posX: 40, minute_posY: ${Math.round(dev.designWidth / 2)}, minute_path: 'm01.png',
-    second_centerX: ${sc(ana.x)}, second_centerY: ${scY(ana.y)}, second_posX: 40, second_posY: ${Math.round(dev.designWidth / 2)}, second_path: 's01.png',
-    show_level: NORMAL
-  });
+    minute_centerX: ${sc(ana.x)}, minute_centerY: ${scY(ana.y)}, minute_posX: 40, minute_posY: ${Math.round(dev.designWidth / 2)}, minute_path: 'm01.png'
+  };
+  createWidget(widget.TIME_POINTER, { ...hands, show_level: AOD });
+  const tickHand = {
+    second_centerX: ${sc(ana.x)}, second_centerY: ${scY(ana.y)}, second_posX: 40, second_posY: ${Math.round(dev.designWidth / 2)}, second_path: 's01.png'
+  };
+  ${sweep ? `
+  if (widget.WIDGET_DELEGATE !== undefined && typeof setInterval === 'function' && typeof getScene === 'function') {
+    createWidget(widget.TIME_POINTER, { ...hands, show_level: NORMAL });
+    const handImage = {
+      x: 0, y: 0, w: ${dev.designWidth}, h: ${height}, src: 's01.png', show_level: NORMAL,
+      pos_x: ${sc(ana.x) - 40}, pos_y: ${scY(ana.y) - Math.round(dev.designWidth / 2)},
+      center_x: ${sc(ana.x)}, center_y: ${scY(ana.y)}
+    };
+    const hand = createWidget(widget.IMG, handImage);
+    this.stopSweep = () => {
+      if (this.sweepTimer != null) clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    };
+    const updateSweep = () => {
+      if (getScene() === SCENE_WATCHFACE) hand.setProperty(prop.MORE, { ...handImage, angle: (Date.now() % 60000) * 0.006 });
+    };
+    createWidget(widget.WIDGET_DELEGATE, {
+      resume_call: () => {
+        if (this.sweepTimer != null || getScene() !== SCENE_WATCHFACE) return;
+        updateSweep();
+        this.sweepTimer = setInterval(updateSweep, 100);
+      },
+      pause_call: this.stopSweep
+    });
+  } else {
+    createWidget(widget.TIME_POINTER, { ...hands, ...tickHand, show_level: NORMAL });
+  }` : `createWidget(widget.TIME_POINTER, { ...hands, ...tickHand, show_level: NORMAL });`}
   ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_ALARM,
     ${sc(ana.x) - sc(36)}, ${scY(ana.y) - sc(36)}, ${sc(72)}, ${sc(72)});` : ''}
-} catch (e) {}` : ''}
-${buildPhotoDigitalJs(state.photoDigital, sc, scY)}
-${widgetShortcuts && Array.isArray(state.photoZones) && state.photoZones.length ? `
-// 3-1. 사진 워치페이스(찰칵 페이스) 터치 바로가기 — 그림 위 투명 버튼
-try {
-${state.photoZones.filter(z => PHOTO_ZONE_APPS[z.app]).map(z => `  addShortcut(router.${PHOTO_ZONE_APPS[z.app]}, ${sc(z.x - z.size / 2)}, ${scY(z.y - z.size / 2)}, ${sc(z.size)}, ${sc(z.size)});`).join('\n')}
 } catch (e) {}` : ''}
 
 // 4. 풀 날짜 (둥근 박스 + 크기 scale 반영 + 요일만 주말 색깔 분리)
@@ -569,29 +621,29 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
       x: cx, y: cardY, w: cardW, h: cardH, radius: ${Math.max(6, scW(10, wkW))},
       color: i === 0 ? 0x0284c7 : 0x0f172a,
       alpha: i === 0 ? 95 : 155,
-      show_level: NORMAL
+      show_level: DETAIL
     });
     createWidget(widget.STROKE_RECT, {
       x: cx, y: cardY, w: cardW, h: cardH, radius: ${Math.max(6, scW(10, wkW))},
       line_width: 1,
       color: i === 0 ? 0x38bdf8 : 0x334155,
-      show_level: NORMAL
+      show_level: DETAIL
     });
     createWidget(widget.TEXT, {
       x: cx, y: cardY + 2, w: cardW, h: ${Math.max(12, scW(18, wkW))},
       color: dIdx === 0 ? 0xfb7185 : (dIdx === 6 ? 0x38bdf8 : 0xcbd5e1),
       text_size: ${Math.max(10, scW(13, wkW))}, align_h: align.CENTER_H,
-      text: dNames[dIdx], show_level: NORMAL
+      text: dNames[dIdx], show_level: DETAIL
     });
     createWidget(widget.IMG, {
       x: cx + Math.round((cardW - ${M.wIcon}) / 2), y: cardY + Math.round((cardH - ${M.wIcon}) / 2),
-      w: ${M.wIcon}, h: ${M.wIcon}, src: iconSrc, show_level: NORMAL
+      w: ${M.wIcon}, h: ${M.wIcon}, src: iconSrc, show_level: DETAIL
     });
     createWidget(widget.TEXT, {
       x: cx, y: cardY + cardH - ${Math.max(13, scW(20, wkW))}, w: cardW, h: ${Math.max(12, scW(18, wkW))},
       color: ${hexToNum(wkW.color)},
       text_size: ${Math.max(10, scW(13, wkW))}, align_h: align.CENTER_H,
-      text: tempStr, show_level: NORMAL
+      text: tempStr, show_level: DETAIL
     });
   }
   ${widgetShortcuts ? 'addShortcut(router.SYSTEM_APP_WEATHER, startX, cardY, totalW, cardH);' : ''}` : ''}
@@ -600,13 +652,13 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
   const curStr = f0 ? (f0.high + '° / ' + f0.low + '°') : '--°C';
   createWidget(widget.IMG, {
     x: ${Math.max(0, sc(curW.x) - scW(62, curW))}, y: ${Math.max(0, scY(curW.y) - Math.round(M.wIcon / 2))},
-    w: ${M.wIcon}, h: ${M.wIcon}, src: getWeatherIcon(f0 ? f0.index : 0), show_level: NORMAL
+    w: ${M.wIcon}, h: ${M.wIcon}, src: getWeatherIcon(f0 ? f0.index : 0), show_level: DETAIL
   });
   createWidget(widget.TEXT, {
     x: ${Math.max(0, sc(curW.x) - scW(36, curW))}, y: ${Math.max(0, scY(curW.y) - scW(14, curW))},
     w: ${scW(116, curW)}, h: ${scW(28, curW)}, color: ${hexToNum(curW.color)},
     text_size: ${Math.max(12, scW(19, curW))}, align_h: align.LEFT, align_v: align.CENTER_V,
-    text: curStr, show_level: NORMAL
+    text: curStr, show_level: DETAIL
   });
   ${widgetShortcuts ? `addShortcut(router.SYSTEM_APP_WEATHER,
     ${Math.max(0, sc(curW.x) - scW(62, curW))}, ${Math.max(0, scY(curW.y) - scW(14, curW))},
@@ -617,23 +669,23 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
   const ssTxt = tide?.sunset ? (pad2(tide.sunset.hour) + ':' + pad2(tide.sunset.minute)) : '--:--';
   createWidget(widget.IMG, {
     x: ${Math.max(0, sc(sun.x) - scW(90, sun))}, y: ${Math.max(0, scY(sun.y) - Math.round(M.icSun / 2))},
-    w: ${M.icSun}, h: ${M.icSun}, src: 'ic-sunrise.png', show_level: NORMAL
+    w: ${M.icSun}, h: ${M.icSun}, src: 'ic-sunrise.png', show_level: DETAIL
   });
   createWidget(widget.TEXT, {
     x: ${Math.max(0, sc(sun.x) - scW(66, sun))}, y: ${Math.max(0, scY(sun.y) - scW(14, sun))},
     w: ${scW(68, sun)}, h: ${scW(28, sun)}, color: ${hexToNum(sun.color)},
     text_size: ${Math.max(11, scW(17, sun))}, align_h: align.LEFT, align_v: align.CENTER_V,
-    text: srTxt, show_level: NORMAL
+    text: srTxt, show_level: DETAIL
   });
   createWidget(widget.IMG, {
     x: ${Math.max(0, sc(sun.x) + scW(12, sun))}, y: ${Math.max(0, scY(sun.y) - Math.round(M.icSun / 2))},
-    w: ${M.icSun}, h: ${M.icSun}, src: 'ic-sunset.png', show_level: NORMAL
+    w: ${M.icSun}, h: ${M.icSun}, src: 'ic-sunset.png', show_level: DETAIL
   });
   createWidget(widget.TEXT, {
     x: ${Math.max(0, sc(sun.x) + scW(36, sun))}, y: ${Math.max(0, scY(sun.y) - scW(14, sun))},
     w: ${scW(68, sun)}, h: ${scW(28, sun)}, color: ${hexToNum(sun.color)},
     text_size: ${Math.max(11, scW(17, sun))}, align_h: align.LEFT, align_v: align.CENTER_V,
-    text: ssTxt, show_level: NORMAL
+    text: ssTxt, show_level: DETAIL
   });` : ''}
 } catch (e) {}` : ''}
 
@@ -642,13 +694,13 @@ ${steps && steps.visible ? `try {
   this.stepSensor = new Step();
   createWidget(widget.IMG, {
     x: ${Math.max(0, sc(steps.x) - scW(44, steps))}, y: ${Math.max(0, scY(steps.y) - Math.round(M.icSteps / 2))},
-    w: ${M.icSteps}, h: ${M.icSteps}, src: 'ic-steps.png', show_level: NORMAL
+    w: ${M.icSteps}, h: ${M.icSteps}, src: 'ic-steps.png', show_level: DETAIL
   });
   const stepText = createWidget(widget.TEXT, {
     x: ${Math.max(0, sc(steps.x) - scW(20, steps))}, y: ${Math.max(0, scY(steps.y) - scW(14, steps))},
     w: ${scW(88, steps)}, h: ${scW(28, steps)}, color: ${hexToNum(steps.color)},
     text_size: ${Math.max(12, scW(19, steps))}, align_h: align.LEFT, align_v: align.CENTER_V,
-    text: String(this.stepSensor.getCurrent() || 0), show_level: NORMAL
+    text: String(this.stepSensor.getCurrent() || 0), show_level: DETAIL
   });
   this.onStepChange = () => stepText.setProperty(prop.TEXT, String(this.stepSensor.getCurrent() || 0));
   this.stepSensor.onChange(this.onStepChange);
@@ -662,13 +714,13 @@ ${heart && heart.visible ? `try {
   this.hrSensor = new HeartRate();
   createWidget(widget.IMG, {
     x: ${Math.max(0, sc(heart.x) - scW(32, heart))}, y: ${Math.max(0, scY(heart.y) - Math.round(M.icHeart / 2))},
-    w: ${M.icHeart}, h: ${M.icHeart}, src: 'ic-heart.png', show_level: NORMAL
+    w: ${M.icHeart}, h: ${M.icHeart}, src: 'ic-heart.png', show_level: DETAIL
   });
   const hrText = createWidget(widget.TEXT, {
     x: ${Math.max(0, sc(heart.x) - scW(8, heart))}, y: ${Math.max(0, scY(heart.y) - scW(14, heart))},
     w: ${scW(62, heart)}, h: ${scW(28, heart)}, color: ${hexToNum(heart.color)},
     text_size: ${Math.max(12, scW(19, heart))}, align_h: align.LEFT, align_v: align.CENTER_V,
-    text: String(this.hrSensor.getLast() || this.hrSensor.getCurrent() || '--'), show_level: NORMAL
+    text: String(this.hrSensor.getLast() || this.hrSensor.getCurrent() || '--'), show_level: DETAIL
   });
   this.onHrChange = () => hrText.setProperty(prop.TEXT, String(this.hrSensor.getCurrent() || this.hrSensor.getLast() || '--'));
   this.hrSensor.onCurrentChange(this.onHrChange);
@@ -677,18 +729,73 @@ ${heart && heart.visible ? `try {
     ${scW(66, heart)}, ${Math.max(M.icHeart, scW(28, heart))});` : ''}
 } catch (e) {}` : ''}
 
-// 8. VO2max (아이콘 + 수치 크기 scale 반영)
-${vo2 && vo2.visible ? `try {
-  createWidget(widget.IMG, {
-    x: ${Math.max(0, sc(vo2.x) - scW(48, vo2))}, y: ${Math.max(0, sc(vo2.y) - Math.round(M.icVo2 / 2))},
-    w: ${M.icVo2}, h: ${M.icVo2}, src: 'ic-vo2.png', show_level: NORMAL
-  });
-  createWidget(widget.TEXT, {
-    x: ${Math.max(0, sc(vo2.x) - scW(24, vo2))}, y: ${Math.max(0, sc(vo2.y) - scW(14, vo2))},
-    w: ${scW(90, vo2)}, h: ${scW(28, vo2)}, color: ${hexToNum(vo2.color)},
-    text_size: ${Math.max(11, scW(17, vo2))}, align_h: align.LEFT, align_v: align.CENTER_V,
-    text: 'VO2 --', show_level: NORMAL
-  });
+// 8. 운동 지표
+${sportWidgets.length ? `{
+  const refresh = [];
+  function addSportValue(layout, constructor, read, min, max, format) {
+    const text = createWidget(widget.TEXT, { ...layout, text: format(null), show_level: DETAIL });
+    try {
+      if (typeof constructor !== 'function') return;
+      if (constructor === sensors.Barometer && typeof sensors.checkSensor === 'function' && !sensors.checkSensor(constructor)) return;
+      const sensor = new constructor();
+      const update = () => {
+        let value;
+        try { value = read(sensor); } catch (e) {}
+        text.setProperty(prop.TEXT, format(Number.isFinite(value) && value >= min && value <= max ? value : null));
+      };
+      update();
+      refresh.push(update);
+    } catch (e) {}
+  }
+
+  ${sportWidgets.map(w => {
+    const metric = sportMetrics[w.id];
+    const showIcon = w.id === 'vo2max';
+    const icon = showIcon ? `createWidget(widget.IMG, {
+      x: ${Math.max(0, sc(w.x) - scW(48, w))}, y: ${Math.max(0, scY(w.y) - Math.round(M.icVo2 / 2))},
+      w: ${M.icVo2}, h: ${M.icVo2}, src: 'ic-vo2.png', show_level: DETAIL
+    });` : '';
+    const label = metric.label ? `'${metric.label} ' + ` : '';
+    const value = metric.divisor ? `(n / ${metric.divisor}).toFixed(2)` : 'String(Math.round(n))';
+    const constructor = w.id === 'vo2max' && !shortcutTargets.has(dev.targetKey) ? 'undefined' : `sensors.${metric.sensor}`;
+    return `try {
+    ${icon}
+    addSportValue({
+      x: ${Math.max(0, sc(w.x) - scW(showIcon ? 24 : 58, w))},
+      y: ${Math.max(0, scY(w.y) - scW(14, w))},
+      w: ${scW(showIcon ? 90 : 116, w)}, h: ${scW(28, w)}, color: ${hexToNum(w.color)},
+      text_size: ${Math.max(11, scW(17, w))}, align_h: ${showIcon ? 'align.LEFT' : 'align.CENTER_H'}, align_v: align.CENTER_V
+    }, ${constructor}, sensor => sensor.${metric.read}, ${metric.min}, ${metric.max},
+       n => ${label}(n === null ? '--' : ${value}${metric.unit ? ` + '${metric.unit}'` : ''}));
+  } catch (e) {}`;
+  }).join('\n  ')}
+
+  if (refresh.length) {
+    try {
+      this.sportClock = new Time();
+      this.refreshSportValues = () => refresh.forEach(update => update());
+      this.sportClock.onPerMinute(this.refreshSportValues);
+    } catch (e) {}
+  }
+}` : ''}
+
+${monthlyRun ? `try {
+  const layout = {
+    x: ${Math.max(0, sc(monthlyRun.x) - scW(70, monthlyRun))},
+    y: ${Math.max(0, scY(monthlyRun.y) - scW(14, monthlyRun))},
+    w: ${scW(140, monthlyRun)}, h: ${scW(28, monthlyRun)},
+    align_h: align.CENTER_H, show_level: DETAIL
+  };
+  const type = watchfaceUi.data_type?.MONTH_RUN_DISTANCE;
+  if (Number.isInteger(type)) {
+    createWidget(widget.TEXT_IMG, {
+      ...layout, type, font_array: ${JSON.stringify(monthlyRunAssets.slice(0, 10))},
+      dot_image: 'run-dot.png', unit_sc: 'run-unit.png', unit_tc: 'run-unit.png', unit_en: 'run-unit.png'
+    });
+  } else {
+    createWidget(widget.TEXT, { ...layout, text: '--', color: ${hexToNum(monthlyRun.color)},
+      text_size: ${Math.max(11, scW(17, monthlyRun))}, align_v: align.CENTER_V });
+  }
 } catch (e) {}` : ''}
 
 // 9. 배터리 (배터리 아이콘 + % 크기 scale 반영)
@@ -696,20 +803,30 @@ ${bat && bat.visible ? `try {
   this.batSensor = new Battery();
   createWidget(widget.IMG, {
     x: ${Math.max(0, sc(bat.x) - scW(38, bat))}, y: ${Math.max(0, scY(bat.y) - Math.round(M.icBat / 2))},
-    w: ${M.icBat}, h: ${M.icBat}, src: 'ic-bat.png', show_level: NORMAL
+    w: ${M.icBat}, h: ${M.icBat}, src: 'ic-bat.png', show_level: DETAIL
   });
   const batText = createWidget(widget.TEXT, {
     x: ${Math.max(0, sc(bat.x) - scW(14, bat))}, y: ${Math.max(0, scY(bat.y) - scW(14, bat))},
     w: ${scW(68, bat)}, h: ${scW(28, bat)}, color: ${hexToNum(bat.color)},
     text_size: ${Math.max(12, scW(19, bat))}, align_h: align.LEFT, align_v: align.CENTER_V,
-    text: (this.batSensor.getCurrent() || 0) + '%', show_level: NORMAL
+    text: (this.batSensor.getCurrent() || 0) + '%', show_level: DETAIL
   });
   this.onBatChange = () => batText.setProperty(prop.TEXT, (this.batSensor.getCurrent() || 0) + '%');
   this.batSensor.onChange(this.onBatChange);
 } catch (e) {}` : ''}
+  ${fullAod ? `try {
+    createWidget(widget.FILL_RECT, {
+      x: 0, y: 0, w: ${dev.designWidth}, h: ${height},
+      color: 0, alpha: 115, enable: false, show_level: AOD
+    });
+  } catch (e) {}` : ''}
   },
 
   onDestroy() {
+${sweep ? 'if (this.stopSweep) this.stopSweep();' : ''}
+${sportWidgets.length ? `try {
+  if (this.sportClock && this.refreshSportValues) this.sportClock.offPerMinute(this.refreshSportValues);
+} catch (e) {}` : ''}
 ${liveCompass ? `try {
   if (this.compass && this.onHeadingChange) {
     this.compass.offChange(this.onHeadingChange);
@@ -737,5 +854,8 @@ globalThis.WatchmakerProject = {
   buildWatchfaceIndexJs,
   supportsLiveCompass,
   hasWidgetShortcuts,
+  getSportPermissions,
+  hasMonthlyRun,
+  monthlyRunAssets,
 };
 })();

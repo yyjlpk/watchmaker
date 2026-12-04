@@ -16,11 +16,11 @@ const models = new Map([
   ['t-rex-3-pro-44mm', { size: 466, ids: [10682624, 10682625, 10682627] }],
   ['t-rex-3-pro-48mm', { size: 480, ids: [10551552, 10551553, 10551555] }],
 ]);
-const { profiles, buildWatchfaceIndexJs, supportsLiveCompass, hasWidgetShortcuts } = globalThis.WatchmakerProject;
+const { profiles, buildWatchfaceIndexJs, supportsLiveCompass, hasWidgetShortcuts, getSportPermissions, hasMonthlyRun, monthlyRunAssets } = globalThis.WatchmakerProject;
 const personalModels = new Map(Object.values(profiles).filter(dev => !dev.photoOnly).map(dev => [dev.targetKey, dev]));
 const assetPath = /^assets\/([a-z0-9-]{1,40})\/[\w-]{1,40}\.png$/;
 const sources = new Set(['app.json', 'watchface/index.js']);
-const widgetIds = new Set(['digital', 'analog', 'date', 'weekWeather', 'weather', 'sunTimes', 'steps', 'heart', 'vo2max', 'battery', 'bt']);
+const widgetIds = new Set(['digital', 'analog', 'date', 'weekWeather', 'weather', 'sunTimes', 'steps', 'heart', 'vo2max', 'battery', 'bt', 'calories', 'distance', 'altitude', 'pai', 'monthlyRun']);
 
 function unzipProject(bytes, targetDirectory, personal) {
   return new Promise((resolve, reject) => {
@@ -144,6 +144,8 @@ async function preparePersonalConfig(directory) {
   const legacyLayout = typeof design.ticks !== 'string' || !Number.isFinite(design.bezelAngle);
   const state = {
     legacyLayout,
+    aodMode: design.aodMode === 'full' ? 'full' : 'basic',
+    secondHand: design.secondHand === 'sweep' ? 'sweep' : 'tick',
     widgets: [...widgets.values()], showSeconds: design.showSeconds === true,
     ticks: !legacyLayout && ['compass', 'diver'].includes(design.ticks) ? design.ticks : 'none',
     bezelAngle: qualifiedNumber(design.bezelAngle, 0, 359, 0),
@@ -169,6 +171,8 @@ async function preparePersonalConfig(directory) {
   const liveCompass = state.ticks === 'compass' && supportsLiveCompass(model);
   const required = new Set(['preview.png', 'background.png', 'aod-background.png']);
   if (liveCompass || state.ticks === 'diver') required.add('bezel-ring.png');
+  const monthlyRun = hasMonthlyRun(model, state);
+  const missingFonts = new Set(monthlyRun ? monthlyRunAssets : []);
   for (const name of await readdir(assets)) {
     const image = await readFile(join(assets, name));
     if (image.length < 33 || !image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
@@ -181,9 +185,11 @@ async function preparePersonalConfig(directory) {
       throw new Error('Invalid image size');
     }
     required.delete(name);
+    missingFonts.delete(name);
   }
-  if (required.size) throw new Error('Missing screen images');
+  if (required.size || missingFonts.size) throw new Error('Missing watchface images');
   const widgetShortcuts = hasWidgetShortcuts(model, state);
+  const sportPermissions = getSportPermissions(model, state);
   if (widgetShortcuts) {
     // A transparent 1×1 RGBA image keeps the native buttons from drawing over the face.
     await writeFile(join(assets, 'shortcut-touch.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64'));
@@ -197,11 +203,11 @@ async function preparePersonalConfig(directory) {
       version: { code: 1, name: '1.0.0' },
       icon: 'preview.png', vender: 'Watchmaker', description: appName,
     },
-    permissions: ['data:user.hd.heart_rate', 'data:user.hd.step', 'data:user.hd.calorie',
-      ...(liveCompass ? ['device:os.compass'] : [])],
+    permissions: [...new Set(['data:user.hd.heart_rate', 'data:user.hd.step', 'data:user.hd.calorie',
+      ...sportPermissions, ...(liveCompass ? ['device:os.compass'] : [])])],
     runtime: { apiVersion: liveCompass
       ? { compatible: '3.0.0', target: '3.0.0', minVersion: '3.0.0' }
-      : { compatible: '2.0.0', target: widgetShortcuts ? '3.0.0' : '2.0.0', minVersion: '2.0.0' } },
+      : { compatible: '2.0.0', target: widgetShortcuts || monthlyRun || sportPermissions.includes('data:user.hd.workout') ? '3.0.0' : '2.0.0', minVersion: '2.0.0' } },
     targets: {
       [model.targetKey]: {
         module: { watchface: { path: 'watchface/index', main: 1, editable: 0, lockscreen: 1 } },
