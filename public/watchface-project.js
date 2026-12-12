@@ -311,6 +311,12 @@ function getExportMetrics(state, targetSize = 480) {
   };
 }
 
+const WEEKDAYS_EN = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const WEEKDAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
+function weekdayLabels(language) {
+  return language === 'en' ? WEEKDAYS_EN : WEEKDAYS_KO;
+}
+
 function buildWatchfaceIndexJs(dev, state) {
   const dw = state.widgets.find(w => w.id === 'date');
   const dig = state.widgets.find(w => w.id === 'digital');
@@ -333,6 +339,11 @@ function buildWatchfaceIndexJs(dev, state) {
   const scY = (v) => Math.round(v * S + verticalOffset);
   const scW = (v, w) => Math.round(v * (w?.scale || 1) * S);
   const modernLayout = state.legacyLayout === false;
+  const forecastCardWidth = Math.max(26, scW(modernLayout ? 42 : 44, wkW));
+  const daySize = Math.max(10, scW(13, wkW));
+  // Leave room for the widest three-letter label (WED) on small displays.
+  const forecastDaySize = state.weatherLanguage === 'en'
+    ? Math.min(daySize, Math.floor((forecastCardWidth - 2) / 2.6)) : daySize;
   const widgetShortcuts = !state.localExport && hasWidgetShortcuts(dev, state);
   const liveCompass = modernLayout && state.ticks === 'compass' && supportsLiveCompass(dev);
   const elapsedBezel = modernLayout && state.ticks === 'diver';
@@ -602,9 +613,9 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
   ${wkW && wkW.visible ? `
   const tNow = new Time();
   const baseDow = tNow.getDay() % 7;
-  const dNames = ['일', '월', '화', '수', '목', '금', '토'];
+  const dNames = ${JSON.stringify(weekdayLabels(state.weatherLanguage))};
   const fList = (forecast && forecast.forecastData && forecast.forecastData.data) || [];
-  const cardW = ${Math.max(26, scW(modernLayout ? 42 : 44, wkW))};
+  const cardW = ${forecastCardWidth};
   const gap = ${Math.max(2, scW(4, wkW))};
   const totalW = cardW * 7 + gap * 6;
   const startX = ${sc(wkW.x)} - Math.round(totalW / 2);
@@ -632,7 +643,7 @@ ${(wkW && wkW.visible) || (curW && curW.visible) || (sun && sun.visible) ? `try 
     createWidget(widget.TEXT, {
       x: cx, y: cardY + 2, w: cardW, h: ${Math.max(12, scW(18, wkW))},
       color: dIdx === 0 ? 0xfb7185 : (dIdx === 6 ? 0x38bdf8 : 0xcbd5e1),
-      text_size: ${Math.max(10, scW(13, wkW))}, align_h: align.CENTER_H,
+      text_size: ${forecastDaySize}, align_h: align.CENTER_H,
       text: dNames[dIdx], show_level: DETAIL
     });
     createWidget(widget.IMG, {
@@ -848,6 +859,7 @@ try {
 }
 
 globalThis.WatchmakerProject = {
+  weekdayLabels,
   profiles: DEVICE_PROFILES,
   additionalModels: ADDITIONAL_MODELS,
   getExportMetrics,

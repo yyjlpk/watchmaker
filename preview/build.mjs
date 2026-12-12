@@ -144,6 +144,7 @@ async function preparePersonalConfig(directory) {
   const legacyLayout = typeof design.ticks !== 'string' || !Number.isFinite(design.bezelAngle);
   const state = {
     legacyLayout,
+    weatherLanguage: design.weatherLanguage === 'en' ? 'en' : 'ko',
     aodMode: design.aodMode === 'full' ? 'full' : 'basic',
     secondHand: design.secondHand === 'sweep' ? 'sweep' : 'tick',
     widgets: [...widgets.values()], showSeconds: design.showSeconds === true,
